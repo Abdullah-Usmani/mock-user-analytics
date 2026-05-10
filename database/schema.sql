@@ -1,7 +1,6 @@
 -- Drop existing tables for testing
-DROP TABLE IF EXISTS session_metrics;
-
-DROP TABLE IF EXISTS events;
+-- DROP TABLE IF EXISTS session_metrics;
+-- DROP TABLE IF EXISTS events;
 
 -- Primary Table, Events
 CREATE TABLE events (

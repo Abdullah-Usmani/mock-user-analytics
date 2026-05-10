@@ -8,9 +8,9 @@ CREATE TABLE events (
     event_id VARCHAR(50) PRIMARY KEY,
     session_token VARCHAR(100) NOT NULL,
     event_type VARCHAR(50) NOT NULL,
-    timestamp(DATETIME) NOT NULL,
+    timestamp DATETIME NOT NULL,
     device_type VARCHAR(20),
-    response_time_ms INTEGER,
+    response_time_ms INTEGER
 );
 
 -- Group by Events, Time-Series
@@ -24,5 +24,5 @@ CREATE TABLE session_metrics (
     total_events INTEGER NOT NULL,
     session_duration_seconds INTEGER NOT NULL,
     most_used_device VARCHAR(20),
-    avg_latency_ms
+    avg_latency_ms REAL
 );

@@ -5,7 +5,7 @@ import os
 import sys
 
 # Configuration
-CSV_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'raw_events.csv')
+CSV_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'raw_events_v2.csv')
 DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'database', 'app.db')
 
 logging.basicConfig(
@@ -24,8 +24,7 @@ def run_pipeline():
     """Actual ETL Pipeline Function"""
     logger.info("Start of ETL pipeline")
 
-    ##### Ingestion
-
+    ##### 1. Ingestion
     try:
         df = pd.read_csv(CSV_PATH)
         logger.info(f"Successfully loaded file (with {len(df)} rows): {CSV_PATH}")
@@ -33,7 +32,7 @@ def run_pipeline():
         logger.error(f"No file exists at {CSV_PATH}")
         sys.exit(1)
     
-    ##### Validation & Cleaning
+    ##### 2. Validation & Cleaning
     
     # Drop duplicate event_id rows
     initial_count = len(df)
@@ -42,9 +41,9 @@ def run_pipeline():
     if dupes_dropped > 0:
         logger.warning(f"{dupes_dropped} rows dropped due to duplicate event_id entries")
 
-    # Drop rows missing critical fields
+    # Drop rows missing critical fields (Added tenant_id since it's a strict Foreign Key now)
     current_count = len(df)
-    CRITICAL_FIELDS = ['session_token', 'timestamp']
+    CRITICAL_FIELDS = ['session_token', 'timestamp', 'tenant_id']
     ABNORMAL_RESPONSE_TIME = 1000
 
     df = df.dropna(subset=CRITICAL_FIELDS)
@@ -61,17 +60,33 @@ def run_pipeline():
     if not late_responses.empty:
         logger.warning(f"{len(late_responses)} rows with high response time (>{ABNORMAL_RESPONSE_TIME})")
 
-    ##### Transform (Aggregates)
+    ##### 3. Transform (Dimensional Slicing)
+    
+    logger.info("Slicing dimensions from wide dataframe")
 
-    logger.info("Calculating session aggregates")
+    # Dim: Tenants
+    dim_tenants = df[['tenant_id', 'tenant_name', 'subscription_tier']].drop_duplicates(subset=['tenant_id'])
+    
+    # Dim: Locations
+    dim_locations = df[['location_id', 'country', 'city']].drop_duplicates(subset=['location_id'])
+    
+    # Dim: Devices
+    dim_devices = df[['device_id', 'device_category', 'os', 'browser']].drop_duplicates(subset=['device_id'])
 
-    # Group by session_token and calculate metrics
-    metrics_df = df.groupby('session_token').agg(
+    ##### 4. Transform (Fact Aggregation)
+
+    logger.info("Aggregating fact tables")
+
+    # Fact: Events (Keep only the required normalized columns)
+    fact_events = df[['event_id', 'session_token', 'tenant_id', 'location_id', 'device_id', 'event_type', 'timestamp', 'response_time_ms', 'event_payload']].copy()
+
+    # Fact: Session Metrics (Group by session and tenant)
+    metrics_df = df.groupby(['session_token', 'tenant_id']).agg(
         total_events=('event_id', 'count'),
         min_time=('timestamp', 'min'),
         max_time=('timestamp', 'max'),
         avg_latency_ms=('response_time_ms', 'mean'),
-        most_used_device=('device_type', get_most_used_device)
+        most_used_device_id=('device_id', get_most_used_device)
     ).reset_index()
 
     # Calculate session duration
@@ -79,32 +94,41 @@ def run_pipeline():
         metrics_df['max_time'] - metrics_df['min_time']
     ).dt.total_seconds().astype(int)
 
-    # Keep only requested columns for DB
-    metrics_df = metrics_df[['session_token', 'total_events', 'session_duration_seconds', 'most_used_device', 'avg_latency_ms']]
+    # Keep only requested columns for DB in correct schema order
+    metrics_df = metrics_df[['session_token', 'tenant_id', 'most_used_device_id', 'total_events', 'session_duration_seconds', 'avg_latency_ms']]
 
-    ##### Loading into DB
+    ##### 5. Loading into DB
 
-    logger.info("Loading data into SQLite")
+    logger.info("Loading Star Schema data into SQLite")
 
-    # Convert timestamps back to strings (ISO format)
-    df['timestamp'] = df['timestamp'].dt.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+    # Convert timestamps back to strings (ISO format) for SQLite
+    fact_events['timestamp'] = fact_events['timestamp'].dt.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
     try:
         conn = sqlite3.connect(DB_PATH)
+        
+        # Enforce Foreign Keys during the pipeline execution
+        conn.execute("PRAGMA foreign_keys = ON;")
         cursor = conn.cursor()
 
-        # Clear existing tables to prevent duplicate data from re-runs
-        cursor.execute("DELETE FROM events")
-        cursor.execute("DELETE FROM session_metrics")
+        # Clear existing tables
+        cursor.execute("DELETE FROM fact_session_metrics")
+        cursor.execute("DELETE FROM fact_events")
+        cursor.execute("DELETE FROM dim_devices")
+        cursor.execute("DELETE FROM dim_locations")
+        cursor.execute("DELETE FROM dim_tenants")
         conn.commit()
 
-        # Write Raw Events
-        df.to_sql('events', conn, if_exists='append', index=False)
-        logger.info(f"{len(df)} cleaned event rows inserted into 'events' table")
+        # Write Dimensions to satisfy Foreign Key constraints
+        dim_tenants.to_sql('dim_tenants', conn, if_exists='append', index=False)
+        dim_locations.to_sql('dim_locations', conn, if_exists='append', index=False)
+        dim_devices.to_sql('dim_devices', conn, if_exists='append', index=False)
+        logger.info("Dimensions inserted successfully")
 
-        # Write Aggregated Session Metrics
-        metrics_df.to_sql('session_metrics', conn, if_exists='append', index=False)
-        logger.info(f"{len(df)} sessions inserted into 'session_metrics' table")
+        # Write Facts after Dimensions written
+        fact_events.to_sql('fact_events', conn, if_exists='append', index=False)
+        metrics_df.to_sql('fact_session_metrics', conn, if_exists='append', index=False)
+        logger.info("Fact tables inserted successfully")
 
     except sqlite3.Error as e:
         logger.error(f"Database error occurred: {e}")
@@ -112,7 +136,7 @@ def run_pipeline():
         if conn:
             conn.close()
 
-    logger.info("ETL pipeline run completed")
+    logger.info("Star Schema ETL pipeline run completed")
 
 if __name__ == "__main__":
     run_pipeline()

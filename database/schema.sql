@@ -51,12 +51,12 @@ event_payload JSON,
 CREATE TABLE fact_session_metrics (
     session_token VARCHAR(100) PRIMARY KEY,
     tenant_id VARCHAR(50) NOT NULL,
-    primary_device_id VARCHAR(50), -- Equivalent of most_used_device
+    most_used_device_id VARCHAR(50),
     total_events INTEGER NOT NULL,
     session_duration_seconds INTEGER NOT NULL,
     avg_latency_ms REAL,
     FOREIGN KEY (tenant_id) REFERENCES dim_tenants (tenant_id),
-    FOREIGN KEY (primary_device_id) REFERENCES dim_devices (device_id)
+    FOREIGN KEY (most_used_device_id) REFERENCES dim_devices (device_id)
 );
 
 -- INDEXING

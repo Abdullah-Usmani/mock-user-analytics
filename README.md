@@ -9,8 +9,7 @@ This project was built to demonstrate reliable data movement, schema design, and
 ```text
 project_root/
 │── api/                # FastAPI application & Analytics Service (main.py)
-│── data/               # Synthetic data generator
-(data_generator.py, raw_events.csv)
+│── data/               # Synthetic data generator (data_generator.py, raw_events.csv)
 │── database/           # SQLite schema and initialization (schema.sql, init_db.py, app.db)
 │── pipeline/           # Pandas ETL script (etl_pipeline.py)
 │── README.md

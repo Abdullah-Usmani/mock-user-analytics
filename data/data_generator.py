@@ -3,61 +3,148 @@ import random
 import uuid
 import hashlib
 import os
+import json
 from datetime import datetime, timedelta, timezone
 from faker import Faker
 
 fake = Faker()
 
-# Configuration
-NUM_ROWS = 10000
-NUM_SESSIONS = 2500
-OUTPUT_FILE = os.path.join("../", "data", "raw_events.csv")
+###### Configuration
 
-# Pre-generate a pool of hashed (SHA-256 protocol) session tokens
-session_pool = [hashlib.sha256(fake.uuid4().encode()).hexdigest() for _ in range(NUM_SESSIONS)]
+NUM_ROWS = 15000
+NUM_SESSIONS = 3000
+NUM_TENANTS = 50
+NUM_LOCATIONS = 100
+NUM_DEVICES = 200
+
+# Make sure the data directory exists
+OUTPUT_FILE = os.path.join("data/", "raw_events_v2.csv") # Assumming Python file ran from root as 'data/data_generator.py' 
+
+##### Pre-generate dimensional pools
+
+print("Generating dimensional pools...")
+
+tenants_pool = [{
+    "tenant_id": f"org_{fake.uuid4()[:8]}",
+    "tenant_name": fake.company(),
+    "subscription_tier": random.choices(['Free', 'Pro', 'Enterprise'], weights=[60, 30, 10])[0]
+} for _ in range(NUM_TENANTS)]
+
+locations_pool = [{
+    "location_id": f"loc_{fake.uuid4()[:8]}",
+    "country": fake.country(),
+    "city": fake.city()
+} for _ in range(NUM_LOCATIONS)]
+
+devices_pool = []
+for _ in range(NUM_DEVICES):
+    category = random.choices(['Mobile', 'Desktop'], weights=[70, 30])[0]
+    if category == 'Mobile':
+        os_name = random.choice(['iOS', 'Android'])
+        browser = random.choice(['Safari', 'Chrome Mobile'])
+    else:
+        os_name = random.choice(['Windows', 'macOS'])
+        browser = random.choice(['Chrome', 'Firefox', 'Safari'])
+        
+    devices_pool.append({
+        "device_id": f"dev_{fake.uuid4()[:8]}",
+        "device_category": category,
+        "os": os_name,
+        "browser": browser
+    })
+
+##### Map dimensions to sessions
+
+# A single session should have consistent tenant, location, and device data.
+sessions_map = {}
+for _ in range(NUM_SESSIONS):
+    token = hashlib.sha256(fake.uuid4().encode()).hexdigest()
+    sessions_map[token] = {
+        "tenant": random.choice(tenants_pool),
+        "location": random.choice(locations_pool),
+        "device": random.choice(devices_pool)
+    }
 
 event_types = ['page_view', 'button_click', 'api_call', 'form_submit']
-device_types = ['mobile', 'desktop', 'tablet']
+
+def generate_payload(event_type):
+    """Generates a dynamic JSON payload based on the event type."""
+    payload = {}
+    if event_type == 'button_click':
+        payload = {"button_id": f"btn_{random.randint(1, 20)}", "color": random.choice(["red", "blue", "green"])}
+    elif event_type == 'page_view':
+        payload = {"path": fake.uri_path(), "referrer": fake.domain_name()}
+    elif event_type == 'api_call':
+        payload = {"endpoint": f"/api/v1/{fake.word()}", "status_code": random.choice([200, 201, 400, 500])}
+    elif event_type == 'form_submit':
+        payload = {"form_id": f"form_{random.randint(1,5)}", "fields_filled": random.randint(2, 10)}
+        
+    return json.dumps(payload)
 
 def generate_row():
-    """Generates a single valid event row."""
-    # Base response time between 50ms and 800ms with a triangular randomized distribution
+    """Generates a single valid event row matching the wide Star Schema format."""
+    session_token = random.choice(list(sessions_map.keys()))
+    session_context = sessions_map[session_token]
+    event_type = random.choice(event_types)
+    
+    # Base response time
     response_time = int(random.triangular(50, 800, 150)) 
     
     return {
         "event_id": str(uuid.uuid4()),
-        "session_token": random.choice(session_pool),
-        "event_type": random.choice(event_types),
-        # Generate timestamp within the last 7 days in ISO 8601 UTC format with the .isoformat() function call
+        "session_token": session_token,
+        
+        # Tenant Data
+        "tenant_id": session_context["tenant"]["tenant_id"],
+        "tenant_name": session_context["tenant"]["tenant_name"],
+        "subscription_tier": session_context["tenant"]["subscription_tier"],
+        
+        # Location Data
+        "location_id": session_context["location"]["location_id"],
+        "country": session_context["location"]["country"],
+        "city": session_context["location"]["city"],
+        
+        # Device Data
+        "device_id": session_context["device"]["device_id"],
+        "device_category": session_context["device"]["device_category"],
+        "os": session_context["device"]["os"],
+        "browser": session_context["device"]["browser"],
+        
+        # Event Data
+        "event_type": event_type,
         "timestamp": fake.date_time_between(start_date='-7d', end_date='now', tzinfo=timezone.utc).isoformat(),
-        "device_type": random.choice(device_types),
-        "response_time_ms": response_time
+        "response_time_ms": response_time,
+        "event_payload": generate_payload(event_type)
     }
 
 def main():
-    print(f"Generating {NUM_ROWS} rows of synthetic event data...")
+    print(f"Generating {NUM_ROWS} rows of complex synthetic event data...")
     
     data = []
     for _ in range(NUM_ROWS):
         row = generate_row()
-        
         chance = random.random()
         
+        # Anomaly Injection
         if chance < 0.01:
-            # 1% chance to inject a null session_token
-            row["session_token"] = None
+            row["session_token"] = None # Malformed
         elif chance < 0.02:
-            # 1% chance to inject an absurdly high response time
-            row["response_time_ms"] = random.randint(10000, 20000)
+            row["response_time_ms"] = random.randint(500, 20000) # Outlier
             
         data.append(row)
         
-        # 0.5% chance to inject a duplicate row
+        # 0.5% chance to inject an exact duplicate
         if random.random() < 0.005:
             data.append(row.copy())
 
     # Write to CSV
-    fieldnames = ["event_id", "session_token", "event_type", "timestamp", "device_type", "response_time_ms"]
+    fieldnames = [
+        "event_id", "session_token", 
+        "tenant_id", "tenant_name", "subscription_tier", 
+        "location_id", "country", "city", 
+        "device_id", "device_category", "os", "browser", 
+        "event_type", "timestamp", "response_time_ms", "event_payload"
+    ]
     
     with open(OUTPUT_FILE, mode='w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -65,7 +152,6 @@ def main():
         writer.writerows(data)
 
     print(f"Success! {len(data)} rows written to {OUTPUT_FILE}.")
-    print("Note: The total row count may be slightly higher than requested due to injected duplicates.")
 
 if __name__ == "__main__":
     main()

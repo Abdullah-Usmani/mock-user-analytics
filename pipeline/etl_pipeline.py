@@ -15,8 +15,8 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-def get_most_used_device(series):
-    """Helper function to find mode device type"""
+def get_mode(series):
+    """Helper function to find mode of a series"""
     modes = series.mode()
     return modes.iloc[0] if not modes.empty else None
 
@@ -86,7 +86,8 @@ def run_pipeline():
         min_time=('timestamp', 'min'),
         max_time=('timestamp', 'max'),
         avg_latency_ms=('response_time_ms', 'mean'),
-        most_used_device_id=('device_id', get_most_used_device)
+        primary_device_id=('device_id', get_mode),
+        primary_location_id=('location_id', get_mode)
     ).reset_index()
 
     # Calculate session duration
@@ -95,7 +96,7 @@ def run_pipeline():
     ).dt.total_seconds().astype(int)
 
     # Keep only requested columns for DB in correct schema order
-    metrics_df = metrics_df[['session_token', 'tenant_id', 'most_used_device_id', 'total_events', 'session_duration_seconds', 'avg_latency_ms']]
+    metrics_df = metrics_df[['session_token', 'tenant_id', 'primary_device_id', 'primary_location_id', 'total_events', 'session_duration_seconds', 'avg_latency_ms']]
 
     ##### 5. Loading into DB
 

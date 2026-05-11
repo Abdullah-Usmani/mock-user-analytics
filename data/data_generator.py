@@ -59,10 +59,14 @@ for _ in range(NUM_DEVICES):
 sessions_map = {}
 for _ in range(NUM_SESSIONS):
     token = hashlib.sha256(fake.uuid4().encode()).hexdigest()
+    # Give the session a base start time within the last 7 days
+    base_time = fake.date_time_between(start_date='-7d', end_date='-1d', tzinfo=timezone.utc)
+    
     sessions_map[token] = {
         "tenant": random.choice(tenants_pool),
         "location": random.choice(locations_pool),
-        "device": random.choice(devices_pool)
+        "device": random.choice(devices_pool),
+        "base_timestamp": base_time
     }
 
 event_types = ['page_view', 'button_click', 'api_call', 'form_submit']
@@ -88,7 +92,11 @@ def generate_row():
     event_type = random.choice(event_types)
     
     # Base response time
-    response_time = int(random.triangular(50, 800, 150)) 
+    response_time = int(random.triangular(50, 800, 150))
+
+    # Add a random offset between 1 second and 3600 seconds (1 hour) to the session's base time
+    random_seconds_offset = random.randint(1, 3600)
+    event_timestamp = session_context["base_timestamp"] + timedelta(seconds=random_seconds_offset) 
     
     return {
         "event_id": str(uuid.uuid4()),
@@ -112,7 +120,7 @@ def generate_row():
         
         # Event Data
         "event_type": event_type,
-        "timestamp": fake.date_time_between(start_date='-7d', end_date='now', tzinfo=timezone.utc).isoformat(),
+        "timestamp": event_timestamp.isoformat(),
         "response_time_ms": response_time,
         "event_payload": generate_payload(event_type)
     }

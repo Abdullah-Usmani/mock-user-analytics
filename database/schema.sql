@@ -44,19 +44,21 @@ CREATE TABLE fact_events (
 
 event_payload JSON, 
     FOREIGN KEY (tenant_id) REFERENCES dim_tenants(tenant_id),
-    FOREIGN KEY (location_id) REFERENCES dim_locations(location_id),
-    FOREIGN KEY (device_id) REFERENCES dim_devices(device_id)
+    FOREIGN KEY (device_id) REFERENCES dim_devices(device_id),
+    FOREIGN KEY (location_id) REFERENCES dim_locations(location_id)
 );
 
 CREATE TABLE fact_session_metrics (
     session_token VARCHAR(100) PRIMARY KEY,
     tenant_id VARCHAR(50) NOT NULL,
-    most_used_device_id VARCHAR(50),
+    primary_device_id VARCHAR(50),
+    primary_location_id VARCHAR(50),
     total_events INTEGER NOT NULL,
     session_duration_seconds INTEGER NOT NULL,
     avg_latency_ms REAL,
     FOREIGN KEY (tenant_id) REFERENCES dim_tenants (tenant_id),
-    FOREIGN KEY (most_used_device_id) REFERENCES dim_devices (device_id)
+    FOREIGN KEY (primary_device_id) REFERENCES dim_devices (device_id),
+    FOREIGN KEY (primary_location_id) REFERENCES dim_locations (location_id)
 );
 
 -- INDEXING

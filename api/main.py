@@ -67,31 +67,43 @@ class DevicePerformance(BaseModel):
 class AnalyticsService:
     @staticmethod
     def get_funnel_stats(conn: sqlite3.Connection, tenant_id: Optional[str] = None) -> FunnelMetrics:
-        """Centralized logic for funnel counts, rates, and conversion timing."""
+        """Calculates funnel metrics using first-touch attribution and anti-time-travel logic."""
         cursor = conn.cursor()
-        tenant_filter = "AND tenant_id = ?" if tenant_id else ""
+        
+        # Build dynamic filter
+        t_filter = "AND tenant_id = ?" if tenant_id else ""
         params = (tenant_id,) if tenant_id else ()
 
-        # Get Counts
+        # Get Distinct Counts for the Funnel
         cursor.execute(f"""
             SELECT event_type, COUNT(DISTINCT session_token) as session_count
             FROM fact_events 
-            WHERE event_type IN ('page_view', 'button_click', 'form_submit') {tenant_filter}
+            WHERE event_type IN ('page_view', 'button_click', 'form_submit') {t_filter}
             GROUP BY event_type
         """, params)
         
         counts = {row['event_type']: row['session_count'] for row in cursor.fetchall()}
-        
         s1, s2, s3 = counts.get('page_view', 0), counts.get('button_click', 0), counts.get('form_submit', 0)
-        rate = round((s3 / s1 * 100), 2) if s1 > 0 else 0.0
 
-        # Get Conversion Time
-        time_filter = "AND s.tenant_id = ?" if tenant_id else ""
+        # We find the first view and first submit to avoid 'refresh' noise.
+        # We also enforce that the submit must happen after the view.
         cursor.execute(f"""
-            WITH starts AS (SELECT session_token, timestamp FROM fact_events s WHERE event_type = 'page_view' {time_filter}),
-                    ends AS (SELECT session_token, timestamp FROM fact_events s WHERE event_type = 'form_submit' {time_filter})
-            SELECT AVG(strftime('%s', ends.timestamp) - strftime('%s', starts.timestamp))
-            FROM starts JOIN ends ON starts.session_token = ends.session_token
+            WITH first_view AS (
+                SELECT session_token, MIN(timestamp) as start_t 
+                FROM fact_events 
+                WHERE event_type = 'page_view' {t_filter}
+                GROUP BY session_token
+            ),
+            first_submit AS (
+                SELECT session_token, MIN(timestamp) as end_t 
+                FROM fact_events 
+                WHERE event_type = 'form_submit' {t_filter}
+                GROUP BY session_token
+            )
+            SELECT AVG(strftime('%s', end_t) - strftime('%s', start_t))
+            FROM first_view 
+            JOIN first_submit ON first_view.session_token = first_submit.session_token
+            WHERE end_t > start_t  -- Guardrail against negative time
         """, params + params if tenant_id else ())
         
         avg_time = cursor.fetchone()[0] or 0.0
@@ -100,7 +112,7 @@ class AnalyticsService:
             step_1_page_view=s1,
             step_2_button_click=s2,
             step_3_form_submit=s3,
-            conversion_rate_pct=rate,
+            conversion_rate_pct=round((s3 / s1 * 100), 2) if s1 > 0 else 0.0,
             avg_conversion_time_seconds=round(avg_time, 2)
         )
 
@@ -108,6 +120,7 @@ class AnalyticsService:
 
 @app.get("/sessions", response_model=List[SessionMetrics])
 def get_all_sessions(limit: int = Query(10, ge=1, le=100), offset: int = Query(0, ge=0)):
+    """List all sessions w/ aggregated metrics, including limit & offset support for pagination"""
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute("""

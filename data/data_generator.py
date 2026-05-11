@@ -59,8 +59,8 @@ for _ in range(NUM_DEVICES):
 sessions_map = {}
 for _ in range(NUM_SESSIONS):
     token = hashlib.sha256(fake.uuid4().encode()).hexdigest()
-    # Give the session a base start time within the last 7 days
-    base_time = fake.date_time_between(start_date='-7d', end_date='-1d', tzinfo=timezone.utc)
+    # Fix session to a random start time in the last 7 days
+    base_time = fake.date_time_between(start_date='-7d', end_date='now', tzinfo=timezone.utc)
     
     sessions_map[token] = {
         "tenant": random.choice(tenants_pool),
@@ -94,9 +94,12 @@ def generate_row():
     # Base response time
     response_time = int(random.triangular(50, 800, 150))
 
-    # Add a random offset between 1 second and 3600 seconds (1 hour) to the session's base time
-    random_seconds_offset = random.randint(1, 3600)
-    event_timestamp = session_context["base_timestamp"] + timedelta(seconds=random_seconds_offset) 
+    # All events in a session occur within 0-1800 seconds (30 mins) of the base_timestamp
+    random_offset = random.randint(0, 1800) 
+    # If it's a form_submit, push it toward the end of the session window
+    if event_type == 'form_submit':
+        random_offset = random.randint(600, 1800) 
+    event_timestamp = session_context["base_timestamp"] + timedelta(seconds=random_offset)
     
     return {
         "event_id": str(uuid.uuid4()),

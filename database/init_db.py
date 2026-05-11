@@ -1,27 +1,33 @@
 import sqlite3
 import os
 
-DB_FILE = "app.db"
-SCHEMA_FILE = "schema.sql"
+# Keep paths robust relative to the script's location
+BASE_DIR = os.path.dirname(__file__)
+DB_FILE = os.path.join(BASE_DIR, "app.db")
+SCHEMA_FILE = os.path.join(BASE_DIR, "schema.sql")
 
 def setup_database():
-    """Init SQLite db with our schema"""
+    """Init SQLite db with our star schema approach"""
     print(f"Setting up database: {DB_FILE}")
 
-    # Connection to SQLite
+    # Connect to SQLite
     conn = sqlite3.connect(DB_FILE)
+    
+    # Enforce Foreign Keys in SQLite - for star schema
+    conn.execute("PRAGMA foreign_keys = ON;")
+    
     cursor = conn.cursor()
 
     # Read SQL file, remove BOM if present
-    schema_path = os.path.join(os.path.dirname(__file__), SCHEMA_FILE)
-    with open(schema_path, 'r', encoding='utf-8-sig') as f:
+    print(f"Reading schema from: {SCHEMA_FILE}")
+    with open(SCHEMA_FILE, 'r', encoding='utf-8-sig') as f:
         schema_sql = f.read()
-        print(f"File opened at: {schema_path}")
 
     # Execute SQL
     try:
         cursor.executescript(schema_sql)
         conn.commit()
+        print("Database setup complete. Star schema tables and indexes created successfully.")
     except sqlite3.OperationalError as err:
         print(f"SQLite error executing schema: {err}")
         snippet = schema_sql[:200].replace('\n', ' ')
@@ -29,8 +35,6 @@ def setup_database():
         raise
     finally:
         conn.close()
-
-    print("Database setup complete.")
 
 if __name__ == "__main__":
     setup_database()
